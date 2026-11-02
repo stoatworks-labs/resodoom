@@ -43,9 +43,10 @@ downloads are signed and notarised. The Windows ones are unsigned, so SmartScree
 **On Windows, keep the five DLLs together.** `Resodoom.dll` is the plugin, and the four
 `resodoom_engine*.dll` files are its engines, one per aspect. It loads them from its own folder,
 and Resolume's scan skips them without complaint. From the zip, copy all five. The installer puts
-them in `C:\Program Files\Resodoom` unless you choose Resolume's Extra Effects folder on its folder
-page, which is the easier route. If you keep the default, add that folder to Resolume's plugin
-folders in its preferences.
+all five in Arena's Extra Effects folder, or Avenue's on a machine that only has Avenue; change it
+on the folder page if you use the other one. Older installers defaulted to
+`C:\Program Files\Resodoom`, which Resolume never reads: choose the Extra Effects folder on their
+folder page, or add that folder to Resolume's plugin folders in its preferences.
 
 ## Getting a WAD
 

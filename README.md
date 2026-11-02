@@ -85,10 +85,12 @@ afterwards.
 **On Windows, keep the five DLLs together.** `Resodoom.dll` is the plugin; the
 four `resodoom_engine*.dll` files beside it are the engines, one per aspect,
 and it loads them from its own folder. Resolume's scan skips them without
-complaint. From the zip, copy all five. The installer puts them in
-`C:\Program Files\Resodoom` unless you pick Resolume's Extra Effects folder on
-its folder page, which is the easier route; if you keep the default, add that
-folder to Resolume's plugin folders in its preferences.
+complaint. From the zip, copy all five. The installer puts all five in Arena's
+Extra Effects folder, or Avenue's on a machine that only has Avenue; change it
+on the folder page if you use the other one. Older installers defaulted to
+`C:\Program Files\Resodoom`, which Resolume never reads: pick the Extra Effects
+folder on their folder page, or add that folder to Resolume's plugin folders in
+its preferences.
 
 ## Building
 
