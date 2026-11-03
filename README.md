@@ -22,6 +22,8 @@ the desk.
 With nothing mapped it plays Doom's own attract demos forever, which is usually
 what you want from a layer nobody is holding a controller for.
 
+The [project page](https://stoatworks-labs.com/software/resodoom/) has the downloads, the [user guide](https://stoatworks-labs.com/software/resodoom/guide/) and the video.
+
 > **No game data is shipped with this plugin, and none ever will be.** You
 > supply your own WAD, just as you would with any other source port.
 > [Freedoom](https://freedoom.github.io/) is free, complete, BSD-licensed and
