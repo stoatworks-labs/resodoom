@@ -407,7 +407,9 @@ for its author. Where it is declared:
   (`source/StoatworksAbout*.h`, `scripts/release-lib.sh`) are copies of MIT
   masters in stoatworks-backend and carry no tag.
   `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake`, vendored from
-  its `resolume-presets` kit, carry no tag either. The patches modify upstream
+  its `resolume-presets` kit, carry `SPDX-License-Identifier: MIT` from the
+  master (from 0.2.4): MIT code sits fine inside a GPL-2.0-only work, and the
+  tag keeps the copies' own grant visible. The patches modify upstream
   files that keep upstream's grant.
 - The README, `docs/USER-GUIDE.md` and the repo description on GitHub.
 
