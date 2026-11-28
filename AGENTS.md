@@ -174,9 +174,40 @@ arbitrary and are not:
   is SET OR CLEARED, in its own flag** (`mPendingAspectLoad`): a MIDI knob
   swept through 4:3 and back before the next frame must withdraw the reload
   its first step asked for. Folded into `mPendingLoad` it could not — that
-  flag also carries WAD, Skill and re-init requests — and the game restarted
+  flag also carries WAD, Restart and re-init requests — and the game restarted
   for a choice that ended where it began. CodeRabbit caught it on #3; the
   check for it failed first, then passed with the fix.
+
+**Skill, Episode and Map had the same bug until 0.2.4, and worse.** Every set
+of one of the three reloaded the game, so a composition loading, an undo, or
+an Arena preset that carries them restarted a running layer at its title page.
+They now have their own set-or-cleared flag, `mPendingLevelLoad`, judged
+against `mLoadedLevel`, the values the running engine was started with. The
+same value re-sent, or a change undone before the next frame, reloads nothing.
+
+**`-skill` on its own starts a game.** Doom reads it as "start now" and sets
+`autostart`, so until 0.2.4 any Skill but Default, with Episode and Map on
+Title / Demos, booted straight into E1M1 or MAP01 and the attract demos never
+played (a test waiting for the title after a Skill change had to set Skill back
+to Default first). Fixed in 0.2.4 in two places: `build_argv` passes `-skill`
+only alongside a `-warp`, and `ChosenLevel` leaves Skill out of the level when
+no Map is picked, so changing it on the title page reloads nothing. With a
+level picked, a change of Skill still reloads, and Doom's own New Game uses the
+skill chosen in its menu either way. `resotest` holds the title run with Skill
+4 to the run with none, byte for byte, and checks that a warp at Skill 4 makes
+Doom print `startskill 3`, so the fix is not just Skill switched off.
+
+**Doom and Doom II read `-warp` differently, and the plugin cannot tell which
+it has.** It passes `-warp E M` whenever Episode and Map are both set and
+`-warp M` for Map alone. A Doom II-format IWAD (doom2, tnt, plutonia,
+freedoom2) has no episodes, and vanilla took the FIRST number as its map, so
+under Episode 1 every Map opened MAP01 and Episode N opened MAP0N.
+`patches/0005` takes the last number there; `-warp M` is unchanged. The other
+way round is vanilla too and is left alone: **Map alone on a Doom-format WAD
+warps to the episode named by the Map's first digit, map 1** (Map 3 is E3M1,
+Map 12 is E1M1), because `-warp M` there is read as an episode. The guide says
+to set both. A Doom-format WAD can never show the Doom II bug, so `verify.sh`
+runs `resotest --check` once more over `RESODOOM_TEST_IWAD2` when it names one.
 
 **Resolume addresses parameters by NAME, so every name must be unique and
 must never change.** A saved composition stores `<Param name="Scaling" …>`,
@@ -224,8 +255,11 @@ real act; that is not tidiness, it is the fix.
 exists.** Everything the hook header does is redefine something upstream
 *refers to*: `exit`, the allocator, `SCREENWIDTH` (by including `i_video.h`
 first to trip its include guard, then redefining). An edit *inside* an upstream
-function — the widescreen projection is four such lines — cannot be expressed
-that way, so it is carried as a patch applied to a **copy** in the build tree.
+function — the widescreen projection is four such lines, the Doom II `-warp`
+fix one more — cannot be expressed that way, so it is carried as a patch
+applied to a **copy** in the build tree. There are five: 0001 to 0004 are
+widescreen (projection, view size, the bunny scroll's bounds, the 2D layer),
+and 0005 is the `-warp` fix above, which has nothing to do with width.
 The submodule stays byte-identical to upstream, which is the property the
 pristine rule exists for. Four silent traps in that machinery, all fixed and
 all commented in `CMakeLists.txt`:
@@ -247,13 +281,19 @@ all commented in `CMakeLists.txt`:
 Patches stack in name order, so each is generated against the tree with every
 earlier one applied, not against pristine upstream.
 
-A patch must be an **identity at 320x200**. Check it the only way that means
-anything — hash a warped frame from the classic build before and after:
+A widescreen patch must be an **identity at 320x200**. Check it the only way
+that means anything — hash a warped frame from the classic build before and
+after:
 
     ./build/resotest --iwad W.wad --warp 1 1 --tics 120 --out before.ppm
     # apply the patch, rebuild
     ./build/resotest --iwad W.wad --warp 1 1 --tics 120 --out after.ppm
     shasum before.ppm after.ppm   # must match
+
+0005 changes behaviour on purpose, but only for a Doom II-format IWAD given two
+`-warp` numbers, so it passes that check too (`--warp 1 1` is MAP01 either
+way). Its own check is resotest's "with an Episode set, Map still picks the
+level", over `RESODOOM_TEST_IWAD2`; without the patch it fails.
 
 **The X in XRGB8888 is undefined, not zero,** and Doom leaves stale bits there.
 Copied through, Resolume gets a mostly-transparent layer, which against a dark
@@ -276,11 +316,53 @@ sweep.** `SetTextParameter` handles the two it owns and returns `FF_FAIL` for
 anything else rather than falling through.
 
 **Every `ffglex::Scoped*` binding clears to 0 on scope exit — it does not
-restore.** The render path uses plain `glUseProgram` and `glBindTexture` and
-puts state back by hand. **No FBO is allocated anywhere**: `FFGLFBO::Initialise`
-allocates under a `ScopedTextureBinding` whose destructor clears the binding,
-and `FFGLFBO::Release` leaks its colour texture. A source draws a textured quad
+restore.** The render path uses plain `glUseProgram` and `glBindTexture`.
+**No FBO is allocated anywhere**: `FFGLFBO::Initialise` allocates under a
+`ScopedTextureBinding` whose destructor clears the binding, and
+`FFGLFBO::Release` leaks its colour texture. A source draws a textured quad
 and needs neither.
+
+**stagehand's Presenter does not restore the host's GL state, whatever its
+comments say.** `Present.h` says "State is restored by hand" and `Present.cpp`
+"Put it back by hand", but until 0.2.4 every frame handed Resolume a context
+with blending ENABLED (premultiplied "over"; FFGL's default is off, ONE/ZERO):
+Draw ends by setting the program, the vertex array and unit 0's texture to 0
+and then turns blending on, Upload leaves `GL_UNPACK_ALIGNMENT` at 4, and
+SetSmoothing, which runs every frame including the ones with no picture,
+leaves its texture bound on unit 0. The symptom is somebody else's effect
+looking wrong, and nothing points here. `source/GLState.h`'s
+`ScopedHostGLState` captures those on the way into InitGL and ProcessOpenGL
+and puts them back on every way out, the no-picture return included. It reads
+unit 0's binding with unit 0 active and restores the host's active unit last,
+because the presenter always works on unit 0. **The real fix belongs upstream
+in stagehand**; the vendored copy in `external/` is not edited here, and the
+guard costs nothing once stagehand is fixed. `resogl` checks the state is
+handed back with no WAD and with the game drawing.
+
+**The frame handoff between the engine and render threads degraded to ONE
+shared buffer, and no test against a running engine showed it.** The old
+triple buffer kept a `ready` slot and a `spare` the consumer handed back only
+after its copy, and initialised that spare to slot 1, so slot 2 was never
+used; a publish that landed during a copy took the stale spare, and from then
+on the engine drew into the slot the render thread copied. That needs a
+publish to land inside a copy that takes microseconds, so it showed in a show
+(more at high Speed, or on a composition slower than Doom's 35 Hz) and almost
+never in a test. `source/engine/FrameSlots.h` replaced it in 0.2.4: each slot
+has exactly one owner at every instant and ownership moves only in an atomic
+exchange on the one shared word. **Only `resotest --check-slots` can show a
+torn handoff**: it drives publish, take and done one step at a time on one
+thread, including 100,000 random orders, and needs no WAD. The old handoff
+failed all four of its checks.
+
+**The constructor must take microseconds, and touch no file.** Arena 7.29
+tears one plugin down on another thread while it instantiates the next, and
+the SDK deletes its prototype in the middle of `instantiateGL` if the
+constructor is still running. It used to log "plugin instantiated", which is a
+directory check, an open, an append and a close per instance; it now only names
+the log, and InitGL's `InitGL, GL …` line marks a new instance. `resogl`
+checks that building plugins does not grow the log. The one exception is the
+preset installer below, which runs once per process from the first constructor
+inside Arena or Avenue and nowhere else.
 
 **The plugin registers itself from a file-scope constructor.** `CFFGLPluginInfo`
 is never referenced by name, so in a STATIC archive the linker may drop the
@@ -320,10 +402,13 @@ for its author. Where it is declared:
   About panel). Change it here, never in the generated header.
 - An `SPDX-License-Identifier: GPL-2.0-only` line atop every C/C++ file written
   for this repo: `source/engine/*`, `source/Plugin.cpp/.h`,
-  `source/SourcePlugin.cpp`, `source/Controls.h` and the two `tools/` test
-  harnesses. The vendored fleet files (`source/StoatworksAbout*.h`,
-  `scripts/release-lib.sh`) are copies of MIT masters in stoatworks-backend and
-  carry no tag; the patches modify upstream files that keep upstream's grant.
+  `source/SourcePlugin.cpp`, `source/Controls.h`, `source/GLState.h` and the
+  two `tools/` test harnesses. The vendored fleet files
+  (`source/StoatworksAbout*.h`, `scripts/release-lib.sh`) are copies of MIT
+  masters in stoatworks-backend and carry no tag.
+  `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake`, vendored from
+  its `resolume-presets` kit, carry no tag either. The patches modify upstream
+  files that keep upstream's grant.
 - The README, `docs/USER-GUIDE.md` and the repo description on GitHub.
 
 **stagehand is MIT and stays MIT.** MIT may be linked into a GPL work, which is
@@ -362,7 +447,16 @@ is a link to this section.
 
 `tools/verify.sh` runs the lot. It needs `RESODOOM_TEST_IWAD` pointing at a WAD
 and **skips loudly** rather than quietly passing without one.
+`RESODOOM_TEST_IWAD2`, optionally, names a Doom II-format one (freedoom2.wad,
+doom2, tnt, plutonia) and runs `resotest --check` over it once more, because
+only that kind can show the `-warp` bug patch 0005 fixes; without it that
+step says SKIPPED. Its last step, **Arena presets**, checks the committed
+preset XML against `presets/arena.json` (see below).
 
+- **`resotest --check-slots`** — the frame handoff alone, no engine and no WAD,
+  so it runs even without `RESODOOM_TEST_IWAD`. Four checks: a publish during
+  a copy, a publish while the consumer still copies an older frame, 100,000
+  random orders that never share a slot, and all three slots taking turns.
 - **`resotest`** — the engine on the CPU, no graphics API anywhere. It loads
   the engine through the same private-copy dlopen the plugin uses, so what it
   exercises is the shipped artefact — **every** shipped artefact: `verify.sh`
@@ -370,12 +464,14 @@ and **skips loudly** rather than quietly passing without one.
   is what keeps the geometry check honest. Taking an engine's word for its own
   width and asserting it back would pass one built at the wrong width; handed
   the wrong engine on purpose, the check fails, which is how it was confirmed
-  to be a real one. Twenty-three checks: the failure paths, that
+  to be a real one. Twenty-six checks: the failure paths, that
   the engine never runs past its budget, that the undefined alpha is forced,
   that the frame is real picture rather than one flat colour, that a second
-  `Open` in one copy is refused with the remedy, and that **two cold runs are
+  `Open` in one copy is refused with the remedy, that **two cold runs are
   byte-identical** — which is the check that catches the clock drifting
-  anywhere near real time.
+  anywhere near real time — and, since 0.2.4, that two Maps under one Episode
+  differ, that Skill alone leaves the title and demos running, and that a
+  warp at Skill 4 still reaches Doom as `startskill 3`.
 - **`resogl`** — the **real plugin class** through the real FFGL sequence in a
   headless 4.1 core context: CGL on macOS, WGL behind a hidden window on
   Windows. The only thing that catches a shader that will not compile or a
@@ -405,7 +501,14 @@ and **skips loudly** rather than quietly passing without one.
   would otherwise show: **every parameter name reduces to its own address**
   (lower case, no spaces, first 16 characters — how Resolume maps them), and
   **constructing the plugin leaves stderr alone** while opening an engine
-  takes it. Both failed against 0.2.0 before they passed.
+  takes it. Both failed against 0.2.0 before they passed. 0.2.4 took it from
+  25 checks to 33: constructing the plugin touches no file, the host's GL
+  state comes back after InitGL and every draw with no WAD and with the game
+  drawing, and five about the level, the same way the Aspect ones are:
+  re-sending the Skill, Episode and Map a layer already runs does not restart
+  it, nor does a Map change undone before the next frame, nor Skill alone with
+  no level picked, while a change of Skill with a level picked, and a real
+  change of level, still do.
 - **The symbol checks** — that each engine exports exactly one entry point and
   none of doomgeneric's internals, that the bundle exports `plugMain`, and that
   every engine was actually staged inside the bundle. A bundle missing the 320
@@ -471,9 +574,62 @@ during the attract demos any key opens Doom's menu, so a frame comparison would
 pass all twelve for that one reason. The expectation stays out of
 plugin-bench: its WAD fixture is a local path, and no WAD goes in a repo.
 
+**In Arena 7.29 (macOS, Apple M4 Max)** — a local build of 0.2.4, driven
+through Arena's REST API: all five presets are listed in the source's preset
+menu and recall exactly. `tools/verify.sh` passes on Freedoom 1, with Freedoom 2
+as `RESODOOM_TEST_IWAD2`, and its new GL-state, re-send, Skill, Doom II warp
+and frame-handoff checks fail against 0.2.3's code.
+
+**On Windows, 0.2.4:** WINDOWS_PENDING
+
 Still unconfirmed: whether a hardware controller MIDI-maps onto the twelve
 controls usefully, and whether a real commercial IWAD behaves like Freedoom
 and the shareware `doom1.wad` do.
+
+---
+
+## Presets in Resolume's menu
+
+Since 0.2.4 the plugin carries five **Arena-native presets**, the dropdown at
+the top of the source's panel: Chunky Pixels, Fill Frame, Soft Background,
+Classic 4-3 and Attract Loop. Of the four ways a release reaches a machine
+(the .dmg, the .zip, the Windows installer and Burrow) only the installer could
+put a file in Resolume's preset folder, so the plugin does it itself: the XML is
+compiled in, and the first instance in a process inside Arena or Avenue writes
+it to `Documents/Resolume <Edition>/Presets/Sources/SW Resodoom/` before
+Resolume reads that folder. Nothing is written in any other host.
+
+**How they are maintained.** `presets/arena.json` is the source. The kit is
+`stoatworks-backend/resolume-presets`: run its `arena_presets.py build .` in
+the worktree to regenerate `presets/arena/**.xml`, which is committed so a
+build needs nothing but CMake, then re-run the configure, because
+`cmake/ArenaPresets.cmake` reads the XML at configure time and an edited preset
+would otherwise ship the old bytes. `verify.sh`'s **Arena presets** step fails
+if the XML is stale, and skips with UNCHECKED on a machine without the kit
+(`ARENA_PRESETS_KIT` points it elsewhere). `source/ArenaPresets.{h,cpp}` and
+`cmake/ArenaPresets.cmake` are vendored from that kit: fix the master and re-run
+its `sync.sh`, never the copies here.
+
+**What they may touch.** `keep` holds WAD, Mod WAD, Run and the twelve
+controls, so no preset carries them. Each preset `leave`s whichever of Speed,
+Skill, Episode, Map and Aspect it does not set, so recalling a look is a
+picture change on a running game: Chunky Pixels and Fill Frame set none of
+them, Soft Background sets Speed (half), Classic 4-3 sets Aspect, Attract Loop
+sets Episode, Map and Speed (1x), and none sets Skill. Classic 4-3 restarts the
+game when it needs another engine, and Attract Loop when a level was playing,
+for the reasons in the traps above; a preset whose values the layer already
+runs restarts nothing, which before 0.2.4's level fix was not true.
+
+**It is polite about the folder, because the folder is the user's.** A ledger
+outside Resolume's folders (`~/Library/Application Support/Stoatworks/arena-presets/`,
+`%APPDATA%` on Windows, keyed `RD01`) records what it wrote. It replaces only a
+preset it wrote and nobody has edited, never deletes anything, and a preset the
+user deleted stays deleted; deleting the whole `SW Resodoom` folder brings them
+all back. `STOATWORKS_ARENA_PRESETS=off` stops it writing anything. Every
+failure is logged and swallowed. A run with anything to do leaves one
+`arena presets: …` line in the log, counting what it wrote, updated and kept;
+once the ledger says this exact set is installed it costs one small file read
+and logs nothing.
 
 ---
 

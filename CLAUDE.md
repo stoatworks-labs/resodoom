@@ -37,9 +37,13 @@ anything about what may be shipped. **No WAD is ever committed here.**
 
 ## Verify
 - Everything: `RESODOOM_TEST_IWAD=/path/to/freedoom1.wad tools/verify.sh`
-  (without the variable it builds, checks symbols, and **skips** the rest)
+  (without the variable it builds, checks symbols, runs `--check-slots`, and
+  **skips** the rest). Add `RESODOOM_TEST_IWAD2=/path/to/freedoom2.wad` for a
+  Doom II-format WAD as well, which is the only kind that can show the
+  `-warp E M` bug patch 0005 fixes; without it that step is skipped
 - The engine, no GL: `./build/resotest --iwad W.wad --check` (the 320 one);
   another: `--engine build/libresodoom_engine_426.dylib --expect-width 426`
+- The frame handoff alone, no WAD: `./build/resotest --check-slots`
 - The real plugin in a real GL context: `./build/resogl --iwad W.wad --check`
 - The other letterbox branch: `./build/resogl --iwad W.wad --check --size 720x720`
 - Filming (the fleet's `--pipe` contract, raw RGBA on stdout from a cue sheet by
@@ -68,6 +72,36 @@ the Sprint control "Run", like the pause switch, and Arena merged the two.
 `resogl` checks the names. A new parameter still goes at the end (before the
 About block), because FFGL's ABI is by index and not every host is Resolume.
 
+**Skill, Episode and Map reload only on a change** (`mPendingLevelLoad`,
+against `mLoadedLevel`), like Aspect: Resolume re-sends every value on
+composition load and on undo. Skill is not part of the level until a Map is
+picked, because the engine passes `-skill` only with a `-warp`: Doom reads
+`-skill` alone as "start a game now".
+
+## Presets
+Five **Arena-native presets** (Chunky Pixels, Fill Frame, Soft Background,
+Classic 4-3, Attract Loop) in Resolume's own preset menu, written on first load
+into `Documents/Resolume <Edition>/Presets/Sources/SW Resodoom/`.
+- Edit `presets/arena.json`, then build the XML with the kit in
+  stoatworks-backend: `python3 <backend>/resolume-presets/arena_presets.py build .`
+  from the worktree, and re-run the CMake configure (the XML is read at
+  configure time). `presets/arena/**.xml` is generated and committed.
+- `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are **vendored**
+  from `resolume-presets`: fix the master and re-run its `sync.sh`, never the
+  copy here.
+- `verify.sh`'s **Arena presets** step fails if the XML is stale. It looks for
+  the kit at `~/Projects/infrastructure/stoatworks-backend/resolume-presets/`
+  (or `ARENA_PRESETS_KIT`) and says the XML is UNCHECKED if it isn't there.
+- `keep` lists WAD, Mod WAD, Run and the twelve controls: no preset may touch
+  them. The look presets `leave` Speed, Skill, Episode, Map and Aspect unless
+  they set one. Classic 4-3 (Aspect) and Attract Loop (Episode and Map) can
+  restart the game.
+- At runtime: it replaces only a preset it wrote and nobody edited, a deleted
+  one stays deleted, deleting the folder brings them all back, and
+  `STOATWORKS_ARENA_PRESETS=off` stops it writing anything. Ledger under
+  `~/Library/Application Support/Stoatworks/arena-presets/` (`%APPDATA%` on
+  Windows), keyed `RD01`.
+
 ## Notes
 - **`doomgeneric_Create` does not loop.** It runs D_DoomMain plus one tick and
   returns; the host owns the loop.
@@ -83,12 +117,22 @@ About block), because FFGL's ABI is by index and not every host is Resolume.
   `SCREENWIDTH`. `EngineImpl.c` must `#undef` those macros — `-include` runs
   before line 1. An edit *inside* an upstream function cannot be intercepted;
   those live in `patches/`, applied to a copy in the build tree and never to
-  the submodule. Each must be an **identity at 320x200** — see AGENTS.md.
+  the submodule. Five: 0001 to 0004 are the widescreen ones, and each must be
+  an **identity at 320x200**; 0005 makes `-warp E M` pick the Map on a Doom
+  II-format IWAD. See AGENTS.md.
 - The engine implements **stagehand's generic source ABI**, not a bespoke one.
   Options arrive as a key/value list, so adding a setting needs no ABI change.
 - **`pixelAspect` is pixel WIDTH over HEIGHT**, so Doom's is 5/6 and not 1.2.
   The reciprocal gives a 1.92 display aspect and stretches every face.
 - **No FBO anywhere**, and no `ffglex::Scoped*` bindings — both are SDK traps.
+- **`ScopedHostGLState` (`source/GLState.h`) wraps InitGL and ProcessOpenGL.**
+  stagehand's Presenter does not restore the host's state, whatever its
+  comments say: it leaves blending on, unit 0's texture and the program at 0,
+  and the unpack alignment at 4. The guard puts them back; the real fix
+  belongs upstream in stagehand. Don't edit `external/`.
+- **The frame handoff is `source/engine/FrameSlots.h`**, three slots with one
+  owner each. A running engine almost never shows a torn frame in a test; only
+  `resotest --check-slots` drives the bad orders.
 - **There is no audio.** FFGL has no audio path; Doom runs `-nosound -nomusic`.
 - macOS build must be universal. Verify with `lipo`, never the build log.
 - `flat`, `active`, `filter`, `input`, `output`, `sample`, `common`, `patch`
@@ -96,12 +140,17 @@ About block), because FFGL's ABI is by index and not every host is Resolume.
 - Public repo. "Commit" = commit **and** push.
 
 ## Diagnostics
-`source/Diag.{h,cpp}` — log file only, no crash handler (this runs inside
+stagehand's `Diag.{h,cpp}` (`stagehand::diag`) — log file only, no crash handler (this runs inside
 Resolume). It also **redirects the process's stderr into the log**, because
 Doom writes its failures there and then exits, and inside Resolume that output
 otherwise goes nowhere — but only once an engine opens, never in the
 constructor: Arena constructs every plugin at its startup scan, and taking
-stderr there took the whole application's. It covers the failures that all
+stderr there took the whole application's. **The constructor writes nothing
+to the log either** (it used to log "plugin instantiated"): Arena 7.29 tears
+one plugin down on another thread while it builds the next, so it must take
+microseconds. `InitGL, GL …` marks a new instance. The one exception is the
+preset installer, once per process inside Arena or Avenue, which logs at most
+one `arena presets: …` line. It covers the failures that all
 look identical from outside ("the layer is black"): a WAD that could not be
 found, a WAD Doom rejected, a missing engine library, an ABI mismatch, a shader
 that would not compile.

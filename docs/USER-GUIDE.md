@@ -21,10 +21,12 @@ from a layer nobody is holding a controller for.
 > against a real WAD with no graphics API, and the real plugin through the real FFGL sequence in a
 > headless GL context, at two aspect ratios), and it's been **run in Resolume Arena 7.27.1 on
 > macOS**, where the inspector, the controls, Aspect and Auto all behave as this guide describes.
+> v0.2.4 was checked in **Arena 7.29 on an Apple M4 Max**, through Arena's REST API on a local
+> build, where its presets list and recall exactly.
 > What nobody has tried yet is a hardware controller mapped onto the controls. **Windows builds
 > ship from v0.2.2.** They pass the same checks and run in Arena, but so far only in a Windows
 > virtual machine with software OpenGL and no graphics card; nobody has run one on a Windows PC
-> with a proper GPU yet. The **Linux branch has never been built**.
+> with a proper GPU yet. WINDOWS_PENDING The **Linux branch has never been built**.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
 
@@ -79,12 +81,21 @@ engine's rules.
 attract demos. Set both and the game warps straight into that level instead, which is what you
 want when you've found a map that looks good under a key.
 
-**Skill** sets the difficulty. It only matters once something is actually playing the game: on
-Nightmare the monsters respawn, which on a layer left running is either a problem or the point.
+That works the same on a Doom II-format WAD (`doom2.wad`, `tnt.wad`, `plutonia.wad`,
+`freedoom2.wad`), which has no episodes: Map picks the level whatever Episode says. On a
+Doom-format WAD, setting Map on its own starts the first map of the episode named by Map's first
+digit (Map 3 gives E3M1, Map 12 gives E1M1), so set both.
 
-Changing any of these reloads the game from scratch, because Doom takes them on its command line
-and there's no way to warp a running engine without going through its menus. **Restart** does the
-same thing on purpose.
+**Skill** sets the difficulty of the level Episode and Map pick, so it only matters once something
+is actually playing the game: on the title screen and its demos it waits for a level, and changing
+it there reloads nothing. On Nightmare the monsters respawn, which on a layer left running is
+either a problem or the point. Starting a game from Doom's own menu uses the skill you choose in
+that menu instead.
+
+Changing Episode or Map reloads the game from scratch, and so does changing Skill once a level is
+picked, because Doom takes them on its command line and there's no way to warp a running engine
+without going through its menus. Setting the value a layer already has doesn't, so loading a
+composition or an undo leaves a running game alone. **Restart** reloads on purpose.
 
 ## Making it look right
 
@@ -142,6 +153,31 @@ Both work because the plugin hands Doom its clock rather than letting it read a 
 practical consequence: if the composition stalls or the layer isn't drawn for a while, the game
 doesn't bank that time and then fast-forward through it. It just missed it, which is what you
 want in a show.
+
+## Presets
+
+Resodoom puts five presets in Resolume's own preset menu, the dropdown at the top of the source's
+panel:
+
+| Preset | What it does |
+| --- | --- |
+| **Chunky Pixels** | Whole-pixel scaling, unsmoothed, with Doom's tall pixels. |
+| **Fill Frame** | Fills the layer, cropping rather than letterboxing, unsmoothed. |
+| **Soft Background** | Fills the layer, smoothed, at half speed, for something that sits behind everything else. |
+| **Classic 4-3** | The original 4:3 picture, letterboxed. Changing Aspect restarts the game. |
+| **Attract Loop** | Back to the title screen and the demos at normal speed. If a level was playing, this restarts the game. |
+
+The look presets leave the game alone: **Speed**, **Skill**, **Episode**, **Map** and **Aspect**
+stay where they are unless a preset says otherwise. No preset touches the **WAD**, the **Mod WAD**,
+**Run** or the twelve controls.
+
+There's nothing to install. The first time Arena or Avenue loads Resodoom, it writes them into
+`Documents/Resolume Arena/Presets/Sources/SW Resodoom/` (Avenue's has its own folder name) before
+Resolume reads that folder, so they're there on the first launch. Resodoom only replaces a preset
+it wrote and you haven't changed: edit one and yours stays, delete one and it stays gone. Delete
+the whole `SW Resodoom` folder to get them all back. Set the environment variable
+`STOATWORKS_ARENA_PRESETS=off` to stop it writing anything. What it did is in the log, on a line
+starting `arena presets:`.
 
 ## The controls
 

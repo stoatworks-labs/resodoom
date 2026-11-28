@@ -6,12 +6,14 @@
 > graphics API, and the real plugin class through the real FFGL sequence in a
 > headless GL context, at two aspect ratios. It's also been **run in
 > Resolume Arena 7.27.1 on macOS**, where the inspector, the controls and
-> Aspect behave as documented. A hardware controller mapped onto the controls
+> Aspect behave as documented. v0.2.4 was checked in **Arena 7.29 on an Apple
+> M4 Max**, through Arena's REST API on a local build: its presets list and
+> recall exactly. A hardware controller mapped onto the controls
 > is still untried. **Windows builds ship from v0.2.2.** The Windows build
 > passes the same headless checks and the fleet's Arena check, but only in a
 > Windows VM with software OpenGL (Mesa llvmpipe) and no GPU; nobody has run it
-> on a Windows PC with a proper graphics card yet. The Linux branch has never been
-> built.
+> on a Windows PC with a proper graphics card yet. WINDOWS_PENDING The Linux
+> branch has never been built.
 
 **Doom as a live Resolume source.**
 
@@ -129,7 +131,7 @@ whole setup.
 | **Run** | Off parks the game exactly where it stands, at no CPU cost. |
 | **Restart** | Reloads from scratch. |
 | **Speed** | Exponential, centred: mid-travel is 1.0x, the bottom is a stop. |
-| **Skill** | Doom's five difficulties, or leave its own default. |
+| **Skill** | Doom's five difficulties, or leave its own default. It waits until a level is picked. |
 | **Episode** / **Map** | Warp straight into a level. Both at *Title / Demos* boots to the title screen and its attract demos. |
 | **Scaling** | Fit, Fill, Stretch, or Integer (whole-number pixel multiples). |
 | **Pixel Aspect** | On by default. Doom's 320x200 was always shown at 4:3. |
@@ -140,6 +142,36 @@ The twelve **Controls** are plain boolean parameters, so Resolume MIDI-maps
 them, keyboard-maps them and automates them off the timeline like anything
 else. FFGL gives a plugin no keyboard access at all, so these parameters are
 the only way in.
+
+Changing Skill (once a level is picked), Episode or Map restarts the game,
+because Doom takes them on its command line. Re-sending the value a layer
+already runs doesn't, so loading a composition or an undo leaves the game
+alone.
+
+## Presets
+
+Five presets in Resolume's own preset menu, the dropdown at the top of the
+source's panel:
+
+| Preset | What it does |
+| --- | --- |
+| **Chunky Pixels** | Whole-pixel scaling, unsmoothed, with Doom's tall pixels. |
+| **Fill Frame** | Fills the layer, cropping rather than letterboxing, unsmoothed. |
+| **Soft Background** | Fills the layer, smoothed, at half speed, for something that sits behind everything else. |
+| **Classic 4-3** | The original 4:3 picture, letterboxed. Changing Aspect restarts the game. |
+| **Attract Loop** | Back to the title screen and the demos at normal speed. If a level was playing, this restarts the game. |
+
+The look presets leave the game alone: Speed, Skill, Episode, Map and Aspect
+stay where they are unless a preset says otherwise. No preset touches the WAD,
+the Mod WAD, Run or the twelve controls.
+
+There's nothing to install. The first time Arena or Avenue loads Resodoom, it
+writes them into `Documents/Resolume Arena/Presets/Sources/SW Resodoom/` (or
+Avenue's) before Resolume reads that folder, so they're there on the first
+launch. Resodoom only replaces a preset it wrote and you haven't changed: edit
+one and yours stays, delete one and it stays gone. Delete the whole folder to
+get them all back. Set `STOATWORKS_ARENA_PRESETS=off` to stop it writing
+anything.
 
 ## True widescreen
 
@@ -163,13 +195,16 @@ two instances to different levels and comparing the pixels.
 ## Verifying
 
 ```bash
-RESODOOM_TEST_IWAD=~/wads/freedoom1.wad tools/verify.sh
+RESODOOM_TEST_IWAD=~/wads/freedoom1.wad RESODOOM_TEST_IWAD2=~/wads/freedoom2.wad tools/verify.sh
 ```
 
 Three layers that fail for different reasons: the engine on the CPU
 (`resotest`), the real plugin class in a headless GL context (`resogl`), and
 the same again at a square aspect, because a sign error in the letterbox
-branch is invisible whenever the picture happens to be the wider one.
+branch is invisible whenever the picture happens to be the wider one. The
+second WAD is optional and Doom II-format, which reads a level warp
+differently. Without any WAD it still checks the frame handoff between the
+game and the picture, which a running game almost never shows going wrong.
 
 <!-- attributions:start -->
 This project is built on other people's work — see [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
