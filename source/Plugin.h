@@ -74,6 +74,22 @@ private:
 	/// The engine the Aspect parameter asks for, against the current canvas.
 	uint32_t ChosenEngineWidth() const;
 
+	/// The three values Doom takes on its command line, as they are passed to
+	/// it. All -1 means nothing has been loaded since the last DeInitGL.
+	struct Level
+	{
+		int skill = -1, episode = -1, map = -1;
+
+		bool operator==( const Level& o ) const
+		{
+			return skill == o.skill && episode == o.episode && map == o.map;
+		}
+		bool operator!=( const Level& o ) const { return !( *this == o ); }
+	};
+
+	/// What Skill, Episode and Map ask for now.
+	Level ChosenLevel() const;
+
 	stagehand::Sidecar   mEngine;
 	stagehand::Presenter mPresenter;
 
@@ -96,6 +112,16 @@ private:
 		and the game restarted for a choice that ended where it began.
 	*/
 	bool mPendingAspectLoad = false;
+
+	/*
+		The same, for Skill, Episode and Map, and for the same reasons: set or
+		cleared against what the running engine was started with (mLoadedLevel),
+		never only set. Every set of one of the three used to reload the game,
+		so a host re-sending the values a layer already runs -- on undo, or an
+		Arena preset that carries them -- restarted it at its title page.
+	*/
+	bool  mPendingLevelLoad = false;
+	Level mLoadedLevel;
 
 	/// Set when a load failed, cleared when the paths change. Stops the render
 	/// thread rebuilding a broken engine sixty times a second -- and, worse,

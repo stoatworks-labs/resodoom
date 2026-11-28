@@ -13,6 +13,10 @@
 #
 # Without it the build and the no-WAD checks still run, and the rest is SKIPPED
 # rather than quietly passing.
+#
+# RESODOOM_TEST_IWAD2, optionally, names a Doom II-format one (freedoom2.wad,
+# doom2, tnt, plutonia). Those have no episodes and parse -warp differently,
+# which a Doom-format WAD can never show; resotest runs over it once more.
 
 set -e
 
@@ -20,6 +24,7 @@ ROOT=$( cd "$( dirname "$0" )/.." && pwd )
 BUILD="$ROOT/build-verify"
 
 IWAD="${RESODOOM_TEST_IWAD:-}"
+IWAD2="${RESODOOM_TEST_IWAD2:-}"
 
 say() { printf '\n=== %s ===\n' "$1"; }
 
@@ -97,6 +102,14 @@ for W in $WIDTHS; do
 done
 echo "ok ($WIDTHS)"
 
+say "resotest -- the frame handoff between the engine and render threads, no WAD"
+# The orders that tear a frame need a publish to land inside a copy that takes
+# microseconds, so a running engine almost never shows them in a test. Driven
+# here one step at a time instead. The handoff before this check degraded to
+# one shared slot; it failed all four.
+"$BUILD/resotest" --check-slots | grep -E "  (ok|FAIL)  |checks,"
+"$BUILD/resotest" --check-slots > /dev/null || exit 1
+
 if [ -z "$IWAD" ]; then
     say "SKIPPED: everything that needs a WAD"
     echo "Set RESODOOM_TEST_IWAD to a WAD file to run the rest."
@@ -119,6 +132,20 @@ for W in $WIDTHS; do
     "$BUILD/resotest" --iwad "$IWAD" --check --engine "$ENGINE" --expect-width "$W" \
         > /dev/null 2>&1 || exit 1
 done
+
+if [ -n "$IWAD2" ]; then
+    if [ ! -f "$IWAD2" ]; then
+        echo "FAIL: RESODOOM_TEST_IWAD2 is set but '$IWAD2' is not a file"
+        exit 1
+    fi
+    say "resotest -- a Doom II-format WAD, where Episode and Map both set used to ignore the Map"
+    # One engine is enough: -warp is parsed before any width matters. Without
+    # patches/0005 this fails "with an Episode set, Map still picks the level".
+    "$BUILD/resotest" --iwad "$IWAD2" --check 2>/dev/null | grep -E "  (ok|FAIL)  |checks,"
+    "$BUILD/resotest" --iwad "$IWAD2" --check > /dev/null 2>&1 || exit 1
+else
+    say "SKIPPED: a Doom II-format WAD (set RESODOOM_TEST_IWAD2 to run it)"
+fi
 
 say "resogl -- the real plugin, headless CGL, 16:9, and the Aspect picker"
 "$BUILD/resogl" --iwad "$IWAD" --check 2>/dev/null | grep -E "  (ok|FAIL)  |checks,"
@@ -153,5 +180,20 @@ say "resogl -- the other letterbox branch, 1:1"
 "$BUILD/resogl" --iwad "$IWAD" --check --size 720x720 2>/dev/null \
     | grep -E "  (ok|FAIL)  |checks,"
 "$BUILD/resogl" --iwad "$IWAD" --check --size 720x720 > /dev/null 2>&1 || exit 1
+
+say "Arena presets"
+# Resolume's own preset menu: the XML CMake compiles in is built from
+# presets/arena.json by stoatworks-backend/resolume-presets, and must be
+# current. The kit lives outside this repo, so a machine without the backend
+# checkout skips the check.
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [ ! -f "$KIT" ]; then
+    echo "skipped: no kit at $KIT -- presets/arena/**.xml is UNCHECKED"
+elif python3 "$KIT" build "$ROOT" --check > /dev/null 2>&1; then
+    echo "ok (presets/arena/**.xml agrees with presets/arena.json)"
+else
+    echo "FAIL: presets/arena/**.xml is stale: run $KIT build $ROOT"
+    exit 1
+fi
 
 say "all passed"

@@ -1,0 +1,100 @@
+{
+  "SW Resodoom": {
+    "kind": "source",
+    "uid": "RD01",
+    "keep": [
+      "WAD",
+      "Mod WAD",
+      "Run",
+      "Forward",
+      "Back",
+      "Turn Left",
+      "Turn Right",
+      "Strafe Left",
+      "Strafe Right",
+      "Fire",
+      "Use",
+      "Sprint",
+      "Menu",
+      "Confirm",
+      "Automap"
+    ],
+    "presets": [
+      {
+        "name": "Chunky Pixels",
+        "params": {
+          "Scaling": "Integer",
+          "Pixel Aspect": true,
+          "Smoothing": false
+        },
+        "leave": [
+          "Speed",
+          "Skill",
+          "Episode",
+          "Map",
+          "Aspect"
+        ]
+      },
+      {
+        "name": "Fill Frame",
+        "params": {
+          "Scaling": "Fill",
+          "Pixel Aspect": true,
+          "Smoothing": false
+        },
+        "leave": [
+          "Speed",
+          "Skill",
+          "Episode",
+          "Map",
+          "Aspect"
+        ]
+      },
+      {
+        "name": "Soft Background",
+        "params": {
+          "Scaling": "Fill",
+          "Smoothing": true,
+          "Speed": 0.3333
+        },
+        "leave": [
+          "Skill",
+          "Episode",
+          "Map",
+          "Aspect",
+          "Pixel Aspect"
+        ]
+      },
+      {
+        "name": "Classic 4-3",
+        "params": {
+          "Aspect": "4:3",
+          "Scaling": "Fit",
+          "Pixel Aspect": true,
+          "Smoothing": false
+        },
+        "leave": [
+          "Speed",
+          "Skill",
+          "Episode",
+          "Map"
+        ]
+      },
+      {
+        "name": "Attract Loop",
+        "params": {
+          "Episode": "Title / Demos",
+          "Map": "Title / Demos",
+          "Speed": 0.5
+        },
+        "leave": [
+          "Skill",
+          "Scaling",
+          "Pixel Aspect",
+          "Smoothing",
+          "Aspect"
+        ]
+      }
+    ]
+  }
+}

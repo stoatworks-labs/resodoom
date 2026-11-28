@@ -1,0 +1,23 @@
+diff --git a/doomgeneric/d_main.c b/doomgeneric/d_main.c
+index e728413..ab0616b 100644
+--- a/doomgeneric/d_main.c
++++ b/doomgeneric/d_main.c
+@@ -1704,7 +1704,17 @@ void D_DoomMain (void)
+     if (p)
+     {
+         if (gamemode == commercial)
+-            startmap = atoi (myargv[p+1]);
++        {
++            // RESODOOM: the LAST number is the map. Resodoom passes
++            // "-warp E M" whenever Episode and Map are both set, not knowing
++            // which kind of IWAD it was given; a Doom II-format one has no
++            // episodes, and reading the first number made every Map under
++            // Episode 1 warp to MAP01. "-warp M" alone is unchanged.
++            if (p + 2 < myargc && isdigit ((unsigned char) myargv[p+2][0]))
++                startmap = atoi (myargv[p+2]);
++            else
++                startmap = atoi (myargv[p+1]);
++        }
+         else
+         {
+             startepisode = myargv[p+1][0]-'0';

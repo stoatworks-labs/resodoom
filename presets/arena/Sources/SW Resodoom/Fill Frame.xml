@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Fill Frame" uniqueId="RD01" className="SW Resodoom">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <VideoSource storage="0" name="VideoSource" type="GeneratorVideoSource">
+    <RenderPass name="SW Resodoom" type="FFGLGenerator" uniqueTypeId="RD01" uniqueId="1570221004755" baseType="Generator">
+      <Params name="Params">
+        <ParamChoice name="Scaling" T="FLOAT" default="0" value="1" storeChoices="0"/>
+        <Param name="Pixel Aspect" T="BOOL" default="1" value="1"/>
+        <Param name="Smoothing" T="BOOL" default="0" value="0"/>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="RD01"/>
+    </RenderPass>
+  </VideoSource>
+</Preset>

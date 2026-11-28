@@ -75,6 +75,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -501,6 +502,175 @@ bool Bring( ResodoomPlugin& plugin, const FFGLViewportStruct& vp, const std::str
 	return true;
 }
 
+/*
+	The host's side of the GL context, as the state checks set it and read it
+	back: everything the presenter touches, and the things a host would notice
+	if it did (framebuffer, viewport, clear colour, both pixel alignments).
+*/
+struct HostGL
+{
+	GLint     program = 0, vertexArray = 0, activeTexture = 0, texture0 = 0, texture1 = 0;
+	GLint     framebuffer = 0, viewport[ 4 ] = {}, unpackAlignment = 0, packAlignment = 0;
+	GLboolean blend = GL_FALSE;
+	GLint     blendSrcRGB = 0, blendDstRGB = 0, blendSrcAlpha = 0, blendDstAlpha = 0;
+	GLfloat   clear[ 4 ] = {};
+};
+
+HostGL ReadHostGL()
+{
+	HostGL s;
+	glGetIntegerv( GL_CURRENT_PROGRAM, &s.program );
+	glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &s.vertexArray );
+	glGetIntegerv( GL_ACTIVE_TEXTURE, &s.activeTexture );
+	glActiveTexture( GL_TEXTURE0 );
+	glGetIntegerv( GL_TEXTURE_BINDING_2D, &s.texture0 );
+	glActiveTexture( GL_TEXTURE1 );
+	glGetIntegerv( GL_TEXTURE_BINDING_2D, &s.texture1 );
+	glActiveTexture( GLenum( s.activeTexture ) );
+	glGetIntegerv( GL_FRAMEBUFFER_BINDING, &s.framebuffer );
+	glGetIntegerv( GL_VIEWPORT, s.viewport );
+	glGetIntegerv( GL_UNPACK_ALIGNMENT, &s.unpackAlignment );
+	glGetIntegerv( GL_PACK_ALIGNMENT, &s.packAlignment );
+	s.blend = glIsEnabled( GL_BLEND );
+	glGetIntegerv( GL_BLEND_SRC_RGB, &s.blendSrcRGB );
+	glGetIntegerv( GL_BLEND_DST_RGB, &s.blendDstRGB );
+	glGetIntegerv( GL_BLEND_SRC_ALPHA, &s.blendSrcAlpha );
+	glGetIntegerv( GL_BLEND_DST_ALPHA, &s.blendDstAlpha );
+	glGetFloatv( GL_COLOR_CLEAR_VALUE, s.clear );
+	return s;
+}
+
+/// Adds the name of whatever differs to `into`, once each, comma-separated.
+void DiffHostGL( const HostGL& a, const HostGL& b, std::string& into )
+{
+	auto note = [ & ]( bool differs, const char* name ) {
+		if( differs && into.find( name ) == std::string::npos )
+			into += ( into.empty() ? "" : ", " ) + std::string( name );
+	};
+	note( a.program != b.program, "program" );
+	note( a.vertexArray != b.vertexArray, "vertex array" );
+	note( a.activeTexture != b.activeTexture, "active texture unit" );
+	note( a.texture0 != b.texture0, "unit 0's texture" );
+	note( a.texture1 != b.texture1, "unit 1's texture" );
+	note( a.framebuffer != b.framebuffer, "framebuffer" );
+	note( std::memcmp( a.viewport, b.viewport, sizeof( a.viewport ) ) != 0, "viewport" );
+	note( a.unpackAlignment != b.unpackAlignment, "unpack alignment" );
+	note( a.packAlignment != b.packAlignment, "pack alignment" );
+	note( a.blend != b.blend, "blend enable" );
+	note( a.blendSrcRGB != b.blendSrcRGB || a.blendDstRGB != b.blendDstRGB
+			  || a.blendSrcAlpha != b.blendSrcAlpha || a.blendDstAlpha != b.blendDstAlpha,
+		  "blend function" );
+	note( std::memcmp( a.clear, b.clear, sizeof( a.clear ) ) != 0, "clear colour" );
+}
+
+/// Objects a host might have bound, so that "put back" can be told from "set to 0".
+struct HostObjects
+{
+	GLuint program = 0, vertexArray = 0, textureA = 0, textureB = 0;
+};
+
+HostObjects MakeHostObjects()
+{
+	HostObjects h;
+	const char* vs = "#version 410 core\nvoid main() { gl_Position = vec4( 0.0 ); }\n";
+	const char* fs = "#version 410 core\nout vec4 c;\nvoid main() { c = vec4( 1.0 ); }\n";
+	GLuint v = glCreateShader( GL_VERTEX_SHADER ), f = glCreateShader( GL_FRAGMENT_SHADER );
+	glShaderSource( v, 1, &vs, nullptr );
+	glShaderSource( f, 1, &fs, nullptr );
+	glCompileShader( v );
+	glCompileShader( f );
+	h.program = glCreateProgram();
+	glAttachShader( h.program, v );
+	glAttachShader( h.program, f );
+	glLinkProgram( h.program );
+	glDeleteShader( v );
+	glDeleteShader( f );
+
+	glGenVertexArrays( 1, &h.vertexArray );
+	glGenTextures( 1, &h.textureA );
+	glGenTextures( 1, &h.textureB );
+	for( GLuint t : { h.textureA, h.textureB } )
+	{
+		glBindTexture( GL_TEXTURE_2D, t );
+		glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr );
+	}
+	glBindTexture( GL_TEXTURE_2D, 0 );
+	return h;
+}
+
+void DestroyHostObjects( HostObjects& h )
+{
+	glUseProgram( 0 );
+	glBindVertexArray( 0 );
+	glDeleteProgram( h.program );
+	glDeleteVertexArrays( 1, &h.vertexArray );
+	glDeleteTextures( 1, &h.textureA );
+	glDeleteTextures( 1, &h.textureB );
+	h = HostObjects {};
+}
+
+/*
+	A host's state, every part of it deliberately NOT FFGL's default -- unit 1
+	active, a program and a vertex array bound, a texture on each of two units,
+	a blend function nobody would choose by accident, odd alignments -- so a
+	plugin that "restores" by setting defaults fails exactly as surely as one
+	that leaves its own state behind. Blending is off, as FFGL hands it over.
+
+	The target is cleared to black first, with the harness's own clear colour,
+	so IsBlank still means "the plugin drew nothing".
+*/
+void ApplyHostGL( const HostObjects& h, const Target& t )
+{
+	glBindFramebuffer( GL_FRAMEBUFFER, t.fbo );
+	glViewport( 0, 0, GLsizei( t.width ), GLsizei( t.height ) );
+	glClearColor( 0, 0, 0, 1 );
+	glClear( GL_COLOR_BUFFER_BIT );
+
+	glUseProgram( h.program );
+	glBindVertexArray( h.vertexArray );
+	glActiveTexture( GL_TEXTURE0 );
+	glBindTexture( GL_TEXTURE_2D, h.textureA );
+	glActiveTexture( GL_TEXTURE1 );
+	glBindTexture( GL_TEXTURE_2D, h.textureB );
+	glDisable( GL_BLEND );
+	glBlendFuncSeparate( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA );
+	glPixelStorei( GL_UNPACK_ALIGNMENT, 1 );
+	glPixelStorei( GL_PACK_ALIGNMENT, 2 );
+	glClearColor( 0.2f, 0.3f, 0.4f, 0.5f );
+}
+
+/// The target's pixels, read back with the harness's own pack state.
+std::vector< uint8_t > ReadTarget( const Target& t )
+{
+	glFinish();
+	std::vector< uint8_t > rgba( size_t( t.width ) * t.height * 4 );
+	glBindFramebuffer( GL_FRAMEBUFFER, t.fbo );
+	glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+	glReadPixels( 0, 0, GLsizei( t.width ), GLsizei( t.height ), GL_RGBA, GL_UNSIGNED_BYTE,
+				  rgba.data() );
+	return rgba;
+}
+
+/// Bytes in a file, or 0 if it is not there.
+uintmax_t FileBytes( const std::string& path )
+{
+	std::ifstream in( path, std::ios::binary | std::ios::ate );
+	return in ? uintmax_t( in.tellg() ) : 0;
+}
+
+/// Engines loaded so far, by the plugin's own account: every load that gets
+/// as far as a picture logs one "engine picture" line, and only a load does.
+int EngineLoadsLogged()
+{
+	std::ifstream log( stagehand::diag::LogPath() );
+	std::string   line;
+	int           loads = 0;
+	while( std::getline( log, line ) )
+		if( line.find( "engine picture " ) != std::string::npos )
+			++loads;
+	return loads;
+}
+
 int SelfTest( const std::string& iwad, unsigned width, unsigned height,
 			  const std::string& dumpFitted )
 {
@@ -513,6 +683,49 @@ int SelfTest( const std::string& iwad, unsigned width, unsigned height,
 
 	Target target = MakeTarget( width, height );
 	FFGLViewportStruct vp { 0, 0, width, height };
+
+	/*
+		--- constructing the plugin touches no file -------------------
+
+		First, before anything else in the process has built a plugin. Arena
+		7.29 tears one plugin down on another thread while it instantiates the
+		next, and the SDK deletes its prototype in the middle of instantiateGL
+		if the constructor is still running -- so the constructor has to be
+		microseconds, with nothing in it that waits on a disk. It used to write
+		"plugin instantiated" to the log: a directory check, an open, an append
+		and a close for every instance, half a millisecond and more the first
+		time, and whatever a slow or scanned disk makes it after that.
+
+		Measured as the log not growing while plugins are built, which is
+		exact, rather than as a time, which is not. The time is printed.
+	*/
+	{
+		const std::string log    = stagehand::diag::LogPath();
+		const uintmax_t   before = FileBytes( log );
+
+		std::vector< double >                            micros;
+		std::vector< std::unique_ptr< ResodoomPlugin > > built;
+		for( int i = 0; i < 50; ++i )
+		{
+			const auto t0 = std::chrono::steady_clock::now();
+			built.emplace_back( new ResodoomPlugin );
+			micros.push_back( std::chrono::duration< double, std::micro >(
+								  std::chrono::steady_clock::now() - t0 )
+								  .count() );
+		}
+		const uintmax_t after = FileBytes( log );
+		built.clear();
+
+		const double first = micros.front();
+		std::sort( micros.begin(), micros.end() );
+		std::printf( "  ....  constructor: first %.0f us, median %.0f us, slowest %.0f us\n",
+					 first, micros[ micros.size() / 2 ], micros.back() );
+		if( after != before )
+			std::printf( "        the log grew by %ju bytes while 50 plugins were built\n",
+						 after - before );
+		ok( !log.empty() && after == before,
+			"constructing the plugin touches no file (Arena instantiates while it tears down)" );
+	}
 
 	/*
 		--- every parameter has its own address in the host -----------
@@ -572,6 +785,77 @@ int SelfTest( const std::string& iwad, unsigned width, unsigned height,
 		ok( plugin.InitGL( &vp ) == FF_SUCCESS,
 			"InitGL succeeds (the shader compiles and the uniforms resolve)" );
 		plugin.DeInitGL();
+	}
+
+	/*
+		--- the host gets its GL state back -----------------------------
+
+		Resolume renders the rest of the composition with whatever context a
+		plugin hands back. This one used to hand it back with blending ON and
+		premultiplied "over" (FFGL hands it over off, ONE/ZERO), the program,
+		the vertex array and unit 0's texture set to 0 instead of the host's,
+		unit 0 active and the unpack alignment at 4 -- and with no WAD chosen,
+		its own texture bound on unit 0 every frame. stagehand's presenter
+		still does all that; GLState.h puts it back. None of it shows on this
+		layer; it shows on whatever draws next.
+
+		Both paths, because they leak differently: no WAD (InitGL and the
+		draws that only set the filter), and a running game (a load, uploads
+		and draws), the second held until frames have actually been uploaded.
+	*/
+	{
+		HostObjects host = MakeHostObjects();
+
+		// One call under the host's state; whatever it changed is collected.
+		auto underHost = [ & ]( std::string& changed, auto&& call ) {
+			ApplyHostGL( host, target );
+			const HostGL before = ReadHostGL();
+			call();
+			DiffHostGL( before, ReadHostGL(), changed );
+		};
+		ProcessOpenGLStruct gl = {};
+		gl.HostFBO             = target.fbo;
+
+		std::string idleDiff;
+		{
+			ResodoomPlugin plugin;
+			underHost( idleDiff, [ & ] { plugin.InitGL( &vp ); } );
+			for( int i = 0; i < 5; ++i )
+				underHost( idleDiff, [ & ] { plugin.ProcessOpenGL( &gl ); } );
+			plugin.DeInitGL();
+		}
+		if( !idleDiff.empty() )
+			std::printf( "        changed: %s\n", idleDiff.c_str() );
+		ok( idleDiff.empty(), "with no WAD, InitGL and every draw hand the host its GL state back" );
+
+		std::string runDiff;
+		int         pictures = 0;
+		{
+			ResodoomPlugin plugin;
+			plugin.SetFloatParameter( resodoom::PT_ASPECT, kAspectClassic );
+			underHost( runDiff, [ & ] { plugin.InitGL( &vp ); } );
+			plugin.SetTextParameter( resodoom::PT_IWAD, iwad.c_str() );
+
+			// Until the picture is up, then a third of a second more: about a
+			// dozen uploads at Doom's 35 Hz.
+			for( int i = 0; i < 2000 && pictures < 60; ++i )
+			{
+				underHost( runDiff, [ & ] { plugin.ProcessOpenGL( &gl ); } );
+				if( !IsBlank( ReadTarget( target ) ) )
+					pictures += 1;
+				std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+			}
+			plugin.DeInitGL();
+		}
+		if( !runDiff.empty() )
+			std::printf( "        changed: %s\n", runDiff.c_str() );
+		ok( pictures >= 60 && runDiff.empty(),
+			"drawing the game hands the host its GL state back (blend, program, textures, alignment)" );
+
+		DestroyHostObjects( host );
+		glActiveTexture( GL_TEXTURE0 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_PACK_ALIGNMENT, 4 );
 	}
 
 	/* --- no WAD draws nothing, rather than crashing or flashing ---- */
@@ -888,6 +1172,87 @@ int SelfTest( const std::string& iwad, unsigned width, unsigned height,
 			plugin.DeInitGL();
 			DestroyTarget( t );
 		}
+	}
+
+	/*
+		--- Skill, Episode and Map reload only when they CHANGE -----------
+
+		The Aspect rule, for the three values Doom takes on its command line.
+		Every set of one used to reload the game whatever the value, so
+		Resolume re-sending the values a layer already runs -- on undo, or an
+		Arena preset that carries them -- dumped a running game back at its
+		title page. Caught the way the Aspect checks catch it: the picture
+		going BACK to the title page after the game had moved on. A real
+		change must still reload, or the fix is just a switch turned off.
+	*/
+	{
+		ResodoomPlugin plugin;
+		plugin.SetFloatParameter( resodoom::PT_ASPECT, kAspectClassic );
+		Bring( plugin, vp, iwad );
+		const auto title = DrawUntilPicture( plugin, target );
+
+		plugin.SetFloatParameter( resodoom::PT_SPEED, 1.0f );
+		const bool moving = AdvanceUntilMoving( plugin, target );
+		plugin.SetFloatParameter( resodoom::PT_SPEED, 0.5f );
+
+		auto backAtTitleWithin = [ & ]( int draws ) {
+			for( int i = 0; i < draws; ++i )
+			{
+				std::this_thread::sleep_for( std::chrono::milliseconds( 5 ) );
+				if( DrawOnce( plugin, target ) == title )
+					return true;
+			}
+			return false;
+		};
+
+		// What a host sends when it re-sends everything: the same values.
+		plugin.SetFloatParameter( resodoom::PT_SKILL, 0.0f );
+		plugin.SetFloatParameter( resodoom::PT_EPISODE, 0.0f );
+		plugin.SetFloatParameter( resodoom::PT_MAP, 0.0f );
+		ok( moving && !backAtTitleWithin( 100 ),
+			"re-sending the Skill, Episode and Map a layer already runs does not restart the game" );
+
+		plugin.SetFloatParameter( resodoom::PT_MAP, 3.0f );
+		plugin.SetFloatParameter( resodoom::PT_MAP, 0.0f );
+		ok( !backAtTitleWithin( 100 ),
+			"a Map change undone before the next frame does not restart the game" );
+
+		/*
+			Skill with no level picked is not a change at all: Doom only takes
+			it with a -warp, so on the title page and its demos there is
+			nothing for it to do, and restarting them would be the whole
+			effect. Counted in loads, the plugin's own log line for each, as
+			well as by the picture: before this, Skill alone reloaded AND
+			booted E1M1, so the title page never came back to catch it.
+		*/
+		const int loads = EngineLoadsLogged();
+		plugin.SetFloatParameter( resodoom::PT_SKILL, 4.0f );
+		const bool stayed = !backAtTitleWithin( 100 );
+		ok( stayed && EngineLoadsLogged() == loads,
+			"Skill alone, with no level picked, does not restart the title and demos" );
+
+		/*
+			The positive controls, each counted from where it starts so that
+			neither leans on the check above. With a level picked Skill is
+			real, so a change of it must reload; and a change that ends back at
+			Title / Demos, Skill and all, must bring the title page back, or
+			the checks above pass because nothing ever reloads.
+		*/
+		plugin.SetFloatParameter( resodoom::PT_EPISODE, 1.0f );
+		plugin.SetFloatParameter( resodoom::PT_MAP, 1.0f );
+		DrawOnce( plugin, target );
+		const int atLevel = EngineLoadsLogged();
+		plugin.SetFloatParameter( resodoom::PT_SKILL, 2.0f );
+		DrawOnce( plugin, target );
+		ok( EngineLoadsLogged() == atLevel + 1,
+			"...but with a level picked, a change of Skill still restarts it" );
+
+		plugin.SetFloatParameter( resodoom::PT_SKILL, 0.0f );
+		plugin.SetFloatParameter( resodoom::PT_EPISODE, 0.0f );
+		plugin.SetFloatParameter( resodoom::PT_MAP, 0.0f );
+		ok( backAtTitleWithin( 2000 ), "...and a real change of level still does" );
+
+		plugin.DeInitGL();
 	}
 
 	std::printf( "\nresogl: %d checks, %d failures\n", g_checks, g_failures );

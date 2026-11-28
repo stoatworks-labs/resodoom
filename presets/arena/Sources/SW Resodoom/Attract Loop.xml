@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Attract Loop" uniqueId="RD01" className="SW Resodoom">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <VideoSource storage="0" name="VideoSource" type="GeneratorVideoSource">
+    <RenderPass name="SW Resodoom" type="FFGLGenerator" uniqueTypeId="RD01" uniqueId="4127571436499" baseType="Generator">
+      <Params name="Params">
+        <ParamRange name="Speed" T="DOUBLE" default="0.5" value="0.5">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Episode" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <ParamChoice name="Map" T="FLOAT" default="0" value="0" storeChoices="0"/>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="RD01"/>
+    </RenderPass>
+  </VideoSource>
+</Preset>

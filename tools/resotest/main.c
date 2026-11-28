@@ -7,6 +7,7 @@
 	the artefact, through the arrangement it actually ships in, rather than a
 	relinked copy of the same code.
 
+	  resotest --check-slots                 the frame handoff alone; no WAD
 	  resotest --iwad W.wad --check          the self-test, 320 engine
 	  resotest --iwad W.wad --check --engine libresodoom_engine_426.dylib --expect-width 426
 	  resotest --iwad W.wad --tics 200 --out /tmp/f.ppm
@@ -24,6 +25,10 @@
 #include <string.h>
 
 #include "stagehand/SourceAbi.h"
+
+/* The engine's frame handoff, compiled here as well so --check-slots can
+   drive it one step at a time. See slot_test(). */
+#include "FrameSlots.h"
 
 /*
 	The four platform things this harness needs: load a library by path, delete
@@ -321,6 +326,51 @@ static void build_options( Options* o, const char* iwad, int skill, int episode,
 	o->opts[ o->count++ ] = ( StagehandOption ){ "map", o->map };
 }
 
+/*
+	What the process writes to stdout between begin and end, which is where
+	Doom prints its startup report: the engine shares this process's C
+	library, so its printf and this one are the same stream. Swapped at the
+	descriptor so the engine thread's writes land in the file too.
+*/
+static FILE* g_captureFile  = NULL;
+static int   g_savedStdout  = -1;
+
+static void stdout_capture_begin( void )
+{
+	fflush( stdout );
+	g_captureFile = tmpfile();
+	if( !g_captureFile )
+		return;
+#if defined( _WIN32 )
+	g_savedStdout = _dup( _fileno( stdout ) );
+	_dup2( _fileno( g_captureFile ), _fileno( stdout ) );
+#else
+	g_savedStdout = dup( fileno( stdout ) );
+	dup2( fileno( g_captureFile ), fileno( stdout ) );
+#endif
+}
+
+static void stdout_capture_end( char* into, size_t size )
+{
+	into[ 0 ] = 0;
+	fflush( stdout );
+	if( !g_captureFile )
+		return;
+#if defined( _WIN32 )
+	_dup2( g_savedStdout, _fileno( stdout ) );
+	_close( g_savedStdout );
+#else
+	dup2( g_savedStdout, fileno( stdout ) );
+	close( g_savedStdout );
+#endif
+	g_savedStdout = -1;
+	rewind( g_captureFile );
+	const size_t got = fread( into, 1, size - 1, g_captureFile );
+	into[ got ] = 0;
+	fclose( g_captureFile );
+	g_captureFile = NULL;
+}
+
 static int engine_start( EngineRef* e, const char* iwad, int skill, int episode, int map )
 {
 	Options o;
@@ -609,7 +659,192 @@ static int self_test( const char* enginePath, const char* iwad )
 		engine_close( &e3 );
 	}
 
+	/*
+		--- with an Episode set, Map still picks the level -------------
+
+		The plugin passes "-warp E M" whenever Episode and Map are both set,
+		which is what the guide says to do. A Doom II-format IWAD (doom2,
+		tnt, plutonia, freedoom2) has no episodes, and vanilla reads the
+		FIRST number as its map: Episode 1 + Map 7 warped to MAP01, so every
+		Map gave the same level. patches/0005 takes the last number there.
+		Two maps under one Episode must differ on either kind of WAD, but
+		only a Doom II-format one could fail -- verify.sh runs this with one
+		too when RESODOOM_TEST_IWAD2 names it.
+	*/
+	{
+		uint64_t level[ 2 ] = { 0, 0 };
+		for( int m = 1; m <= 2; ++m )
+		{
+			EngineRef w;
+			if( !engine_open( enginePath, &w ) )
+			{
+				free( frame );
+				return 1;
+			}
+			engine_start( &w, iwad, 0, 1, m );
+			run( w.api, 40, frame, NULL, NULL );
+			level[ m - 1 ] = digest( frame );
+			engine_close( &w );
+		}
+		ok( level[ 0 ] != level[ 1 ],
+			"with an Episode set, Map still picks the level (Doom II-format WADs have no episodes)" );
+	}
+
+	/*
+		--- Skill alone leaves the title page and its demos running ---------
+
+		Doom reads -skill on its own as "start a game now": it sets autostart,
+		so Skill with Episode and Map on Title / Demos booted straight into
+		E1M1 or MAP01 and the attract demos never played. Held to the run with
+		no Skill at all, byte for byte, 300 tics in: past the first title page
+		on a Doom-format WAD, so a demo is under way, and still the title page
+		on a Doom II-format one, whose pages last longer.
+
+		The positive control is Doom's own word. It prints the skill it starts
+		with ("startskill N", counted from 0) at startup, so a warp at Skill 4
+		has to say 3: proof that Skill still reaches it once a level is picked,
+		and that the fix is not just Skill switched off.
+	*/
+	{
+		uint64_t demos[ 2 ] = { 0, 0 };
+		for( int i = 0; i < 2; ++i )
+		{
+			EngineRef t;
+			if( !engine_open( enginePath, &t ) )
+			{
+				free( frame );
+				return 1;
+			}
+			engine_start( &t, iwad, i == 0 ? 0 : 4, 0, 0 );
+			run( t.api, 300, frame, NULL, NULL );
+			demos[ i ] = digest( frame );
+			engine_close( &t );
+		}
+		ok( demos[ 0 ] == demos[ 1 ],
+			"Skill alone, with Episode and Map on Title / Demos, leaves the title and demos running" );
+
+		char said[ 4096 ];
+		EngineRef w;
+		if( !engine_open( enginePath, &w ) )
+		{
+			free( frame );
+			return 1;
+		}
+		stdout_capture_begin();
+		engine_start( &w, iwad, 4, 1, 1 );
+		run( w.api, 2, frame, NULL, NULL );
+		stdout_capture_end( said, sizeof( said ) );
+		engine_close( &w );
+		ok( strstr( said, "startskill 3 " ) != NULL,
+			"...and with a level picked, Skill still reaches Doom (it says startskill 3 for Skill 4)" );
+	}
+
 	free( frame );
+	printf( "\nresotest: %d checks, %d failures\n", g_checks, g_failures );
+	return g_failures == 0 ? 0 : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* The frame handoff, with no engine and no WAD                        */
+/* ------------------------------------------------------------------ */
+
+/*
+	FrameSlots.h, the three-slot handoff between the engine thread and the
+	render thread, driven one step at a time on one thread -- which is the only
+	way to put the two threads in a chosen order. Against a running engine the
+	bad orders need a publish to land inside a copy that takes microseconds,
+	so they happen in a show (on a busy machine, at high Speed, on a slow
+	composition) and almost never in a test.
+
+	A step is a publish (the engine has finished a slot and hands it over), a
+	take (the consumer starts copying the newest one) or a done (the copy has
+	finished). After every step the slot the engine will write NEXT must be
+	neither the one waiting for the consumer nor the one it is copying;
+	either is a torn frame the moment the engine draws.
+
+	The old handoff failed both ways. It initialised its spare to slot 1, so
+	slot 2 was never used at all, and the consumer handed its slot back only
+	AFTER copying -- a publish during the copy took a stale spare. One such
+	publish made the engine write into the slot it had just published, and it
+	stayed that way: in effect a single shared buffer, torn whenever the
+	engine drew while the consumer copied.
+*/
+typedef struct SlotRig
+{
+	rd_slots s;
+	int      copying; /* the slot being copied, or -1 */
+	int      written[ 3 ];
+} SlotRig;
+
+static void rig_reset( SlotRig* r )
+{
+	memset( r, 0, sizeof( *r ) );
+	rd_slots_reset( &r->s );
+	r->copying = -1;
+}
+
+static int rig_apart( SlotRig* r )
+{
+	const int next = rd_slots_writing( &r->s );
+	return next >= 0 && next < 3 && next != rd_slots_waiting( &r->s ) && next != r->copying;
+}
+
+static void rig_publish( SlotRig* r )
+{
+	r->written[ rd_slots_writing( &r->s ) ] = 1;
+	rd_slots_publish( &r->s );
+}
+
+static void rig_take( SlotRig* r ) { r->copying = rd_slots_take( &r->s ); }
+
+static void rig_done( SlotRig* r )
+{
+	if( r->copying >= 0 )
+		rd_slots_done( &r->s, r->copying );
+	r->copying = -1;
+}
+
+static int slot_test( void )
+{
+	printf( "resotest: the frame handoff, step by step (no engine, no WAD)\n\n" );
+
+	SlotRig r;
+
+	rig_reset( &r );
+	rig_publish( &r );
+	rig_take( &r );
+	rig_publish( &r ); /* lands while the first copy is still running */
+	ok( rig_apart( &r ),
+		"a publish during a copy does not leave the engine writing the frame it just published" );
+
+	rig_reset( &r );
+	rig_publish( &r );
+	rig_publish( &r ); /* the consumer missed one */
+	rig_take( &r );
+	rig_publish( &r );
+	ok( rig_apart( &r ), "...nor writing the frame the consumer is still copying" );
+
+	/* Every order, near enough: a fixed LCG, so a failure reproduces. */
+	rig_reset( &r );
+	uint32_t x       = 12345u;
+	int      clashes = 0;
+	for( int i = 0; i < 100000; ++i )
+	{
+		x = x * 1103515245u + 12345u;
+		if( ( x >> 16 ) & 1u )
+			rig_publish( &r );
+		else if( r.copying >= 0 )
+			rig_done( &r );
+		else
+			rig_take( &r );
+		if( !rig_apart( &r ) )
+			clashes += 1;
+	}
+	if( clashes )
+		printf( "        %d of 100000 steps left the engine writing a slot in use\n", clashes );
+	ok( clashes == 0, "100,000 random orders of publish, take and done never share a slot" );
+	ok( r.written[ 0 ] && r.written[ 1 ] && r.written[ 2 ], "...and all three slots take turns" );
+
 	printf( "\nresotest: %d checks, %d failures\n", g_checks, g_failures );
 	return g_failures == 0 ? 0 : 1;
 }
@@ -619,7 +854,8 @@ static int self_test( const char* enginePath, const char* iwad )
 static void usage( void )
 {
 	fprintf( stderr,
-			 "usage: resotest --iwad PATH [--check]\n"
+			 "usage: resotest --check-slots          (the frame handoff; no WAD)\n"
+			 "       resotest --iwad PATH [--check]\n"
 			 "                [--tics N] [--out FILE.ppm] [--seq PREFIX]\n"
 			 "                [--engine PATH] [--warp E M] [--skill N]\n"
 			 "                [--menu] [--keys CODE,CODE,...]\n"
@@ -642,6 +878,8 @@ int main( int argc, char** argv )
 	{
 		if( !strcmp( argv[ i ], "--check" ) )
 			doCheck = 1;
+		else if( !strcmp( argv[ i ], "--check-slots" ) )
+			return slot_test();
 		else if( !strcmp( argv[ i ], "--iwad" ) && i + 1 < argc )
 			iwad = argv[ ++i ];
 		else if( !strcmp( argv[ i ], "--engine" ) && i + 1 < argc )

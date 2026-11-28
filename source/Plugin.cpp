@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include "Plugin.h"
 
+#include "ArenaPresets.h"
+#include "GLState.h"
+
 #include <stagehand/Diag.h>
 
 #include <cstdio>
@@ -45,6 +48,12 @@ std::string EngineLeaf( uint32_t width )
 constexpr uint32_t kStandbyWidth  = 320;
 constexpr uint32_t kStandbyHeight = 200;
 
+// The preset installer logs once, from the first constructor in Resolume.
+void presetLog( const std::string& message )
+{
+	stagehand::diag::info( message );
+}
+
 } // namespace
 
 std::string ResodoomPlugin::EngineLibraryPath( uint32_t width )
@@ -83,8 +92,16 @@ std::string ResodoomPlugin::EngineLibraryPath( uint32_t width )
 
 ResodoomPlugin::ResodoomPlugin()
 {
+	/*
+		Names the log and touches nothing else: no file is opened or written
+		here. Arena 7.29 tears one plugin down on another thread while it
+		instantiates the next, and the SDK deletes its prototype in the middle
+		of instantiateGL if the constructor is still running, so this has to
+		take microseconds. It used to log "plugin instantiated" -- a directory
+		check and an open, append and close per instance, half a millisecond
+		and more the first time. InitGL's line marks a new instance instead.
+	*/
 	stagehand::diag::Init( "Resodoom" );
-	stagehand::diag::info( "plugin instantiated" );
 
 	SetMinInputs( 0 );
 	SetMaxInputs( 0 );
@@ -201,6 +218,14 @@ ResodoomPlugin::ResodoomPlugin()
 	}
 	for( unsigned id = PT_ABOUT_FIRST; id < PT_COUNT; ++id )
 		SetParamGroup( id, "About" );
+
+	/*
+		Resolume's own preset menu: write the bundled presets into its preset
+		folder before Arena reads it. Once per process, at Arena's plugin scan,
+		so every later constructor still takes microseconds; nothing outside
+		Resolume.
+	*/
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 ResodoomPlugin::~ResodoomPlugin()
@@ -214,6 +239,9 @@ ResodoomPlugin::~ResodoomPlugin()
 
 FFResult ResodoomPlugin::InitGL( const FFGLViewportStruct* vp )
 {
+	// The presenter binds its texture on unit 0 while it builds. See GLState.h.
+	ScopedHostGLState hostState;
+
 	const GLubyte* version = glGetString( GL_VERSION );
 	stagehand::diag::info( std::string( "InitGL, GL " )
 						   + ( version ? reinterpret_cast< const char* >( version )
@@ -315,6 +343,7 @@ FFResult ResodoomPlugin::DeInitGL()
 	mPictureHeight = 0;
 	mLoadedIwad.clear();
 	mLoadedPwad.clear();
+	mLoadedLevel = Level {};
 
 	return FF_SUCCESS;
 }
@@ -327,13 +356,15 @@ void ResodoomPlugin::ApplyPendingLoad()
 {
 	mPendingLoad       = false;
 	mPendingAspectLoad = false;
+	mPendingLevelLoad  = false;
 
 	mEngine.Close();
 	mEngineChoice = 0;
 	std::memset( mButtonWasDown, 0, sizeof( mButtonWasDown ) );
 
-	mLoadedIwad = mIwad;
-	mLoadedPwad = mPwad;
+	mLoadedIwad  = mIwad;
+	mLoadedPwad  = mPwad;
+	mLoadedLevel = ChosenLevel();
 
 	if( mIwad.empty() )
 	{
@@ -371,9 +402,9 @@ void ResodoomPlugin::ApplyPendingLoad()
 	}
 
 	char skill[ 8 ], episode[ 8 ], map[ 8 ];
-	std::snprintf( skill, sizeof( skill ), "%d", SkillFromParam( mParams[ PT_SKILL ] ) );
-	std::snprintf( episode, sizeof( episode ), "%d", OptionIndex( mParams[ PT_EPISODE ], 5 ) );
-	std::snprintf( map, sizeof( map ), "%d", OptionIndex( mParams[ PT_MAP ], 33 ) );
+	std::snprintf( skill, sizeof( skill ), "%d", mLoadedLevel.skill );
+	std::snprintf( episode, sizeof( episode ), "%d", mLoadedLevel.episode );
+	std::snprintf( map, sizeof( map ), "%d", mLoadedLevel.map );
 
 	std::vector< StagehandOption > options = {
 		{ "iwad", mIwad.c_str() },
@@ -442,6 +473,24 @@ uint32_t ResodoomPlugin::ChosenEngineWidth() const
 	return EngineWidthFromParam( mParams[ PT_ASPECT ], mViewport.width, mViewport.height );
 }
 
+ResodoomPlugin::Level ResodoomPlugin::ChosenLevel() const
+{
+	Level level;
+	level.skill   = SkillFromParam( mParams[ PT_SKILL ] );
+	level.episode = OptionIndex( mParams[ PT_EPISODE ], 5 );
+	level.map     = OptionIndex( mParams[ PT_MAP ], 33 );
+
+	/*
+		With no Map there is no level, and the engine passes Skill to Doom only
+		with one (see build_argv): Skill is then not part of what is loaded,
+		so changing it on the title page and its demos must not restart them.
+		It takes effect when a level is picked.
+	*/
+	if( level.map == 0 )
+		level.skill = 0;
+	return level;
+}
+
 // ---------------------------------------------------------------------------
 // Input
 // ---------------------------------------------------------------------------
@@ -472,7 +521,15 @@ FFResult ResodoomPlugin::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	if( width <= 0 || height <= 0 )
 		return FF_FAIL;
 
-	if( ( mPendingLoad || mPendingAspectLoad ) && !mLoadFailed )
+	/*
+		Everything below may touch GL -- a load rebuilds the presenter, a new
+		frame is uploaded, and the presenter's own Draw leaves blending on and
+		its bindings at 0 -- so the host's state is put back on every way out,
+		the no-picture return included. See GLState.h.
+	*/
+	ScopedHostGLState hostState;
+
+	if( ( mPendingLoad || mPendingAspectLoad || mPendingLevelLoad ) && !mLoadFailed )
 		ApplyPendingLoad();
 
 	SendInput();
@@ -562,11 +619,19 @@ FFResult ResodoomPlugin::SetFloatParameter( unsigned int index, float value )
 		case PT_SKILL:
 		case PT_EPISODE:
 		case PT_MAP:
-			// These are baked into Doom's argv at startup, so changing one is
-			// a reload. There is no way to warp a running engine without
-			// going through its menus.
-			mPendingLoad = true;
-			mLoadFailed  = false;
+			/*
+				These are baked into Doom's argv at startup, so changing one is
+				a reload. There is no way to warp a running engine without
+				going through its menus.
+
+				But only a CHANGE, judged against what the running engine was
+				started with, and set or cleared like the Aspect request: the
+				same value re-sent, or a change undone before the next frame,
+				must not restart the game. See mPendingLevelLoad.
+			*/
+			mPendingLevelLoad = ChosenLevel() != mLoadedLevel;
+			if( mPendingLevelLoad )
+				mLoadFailed = false;
 			break;
 
 		case PT_ASPECT:

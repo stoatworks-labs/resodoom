@@ -1,6 +1,6 @@
 cmake_minimum_required( VERSION 3.20 )
 
-project( resodoom VERSION 0.2.3 LANGUAGES C CXX )
+project( resodoom VERSION 0.2.4 LANGUAGES C CXX )
 
 set( CMAKE_C_STANDARD 11 )
 set( CMAKE_C_STANDARD_REQUIRED ON )
@@ -329,10 +329,18 @@ if( RESODOOM_BUILD_PLUGIN AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/external/ffgl/C
 		source/Plugin.h
 		source/Plugin.cpp
 		source/Controls.h
+		source/ArenaPresets.h
+		source/ArenaPresets.cpp
 	)
 	target_include_directories( resodoom_plugin PUBLIC source )
 	target_link_libraries( resodoom_plugin PUBLIC ffgl::sdk stagehand ${CMAKE_DL_LIBS} )
 	set_target_properties( resodoom_plugin PROPERTIES POSITION_INDEPENDENT_CODE ON )
+
+	# Arena-native presets (presets/arena/**.xml, built by arena_presets.py),
+	# written into Resolume's preset folder on first load under a ledger keyed by
+	# RD01. See source/ArenaPresets.h. Anywhere but Resolume it writes nothing.
+	include( cmake/ArenaPresets.cmake )
+	arena_presets_embed( resodoom_plugin "${CMAKE_CURRENT_SOURCE_DIR}/presets/arena" RD01 )
 
 	if( NOT APPLE )
 		find_package( GLEW REQUIRED )
@@ -454,6 +462,11 @@ if( RESODOOM_BUILD_TOOLS )
 		external/stagehand/include
 	)
 	target_link_libraries( resotest PRIVATE ${CMAKE_DL_LIBS} )
+	# --check-slots compiles the engine's FrameSlots.h, which is <stdatomic.h>:
+	# behind a switch on MSVC, as for the engines themselves.
+	if( MSVC )
+		target_compile_options( resotest PRIVATE /experimental:c11atomics )
+	endif()
 	# The harness loads the engine exactly as the plugin does, by path, so the
 	# thing under test is the shipped artefact and not a relinked copy of it.
 	# It defaults to the 320 engine; --engine and --expect-width test the

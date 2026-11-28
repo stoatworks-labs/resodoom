@@ -1,0 +1,257 @@
+{
+  "SW Resodoom": {
+    "uid": "RD01",
+    "kind": "source",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "WAD",
+        "type": "unsupported",
+        "valuetype": "ParamFile"
+      },
+      {
+        "name": "Mod WAD",
+        "type": "unsupported",
+        "valuetype": "ParamFile"
+      },
+      {
+        "name": "Run",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Speed",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Skill",
+        "type": "choice",
+        "options": [
+          "Default",
+          "I'm Too Young To Die",
+          "Hey, Not Too Rough",
+          "Hurt Me Plenty",
+          "Ultra-Violence",
+          "Nightmare"
+        ],
+        "default": "Default",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Episode",
+        "type": "choice",
+        "options": [
+          "Title / Demos",
+          "Episode 1",
+          "Episode 2",
+          "Episode 3",
+          "Episode 4"
+        ],
+        "default": "Title / Demos",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Map",
+        "type": "choice",
+        "options": [
+          "Title / Demos",
+          "Map 1",
+          "Map 2",
+          "Map 3",
+          "Map 4",
+          "Map 5",
+          "Map 6",
+          "Map 7",
+          "Map 8",
+          "Map 9",
+          "Map 10",
+          "Map 11",
+          "Map 12",
+          "Map 13",
+          "Map 14",
+          "Map 15",
+          "Map 16",
+          "Map 17",
+          "Map 18",
+          "Map 19",
+          "Map 20",
+          "Map 21",
+          "Map 22",
+          "Map 23",
+          "Map 24",
+          "Map 25",
+          "Map 26",
+          "Map 27",
+          "Map 28",
+          "Map 29",
+          "Map 30",
+          "Map 31",
+          "Map 32"
+        ],
+        "default": "Title / Demos",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0,
+          6.0,
+          7.0,
+          8.0,
+          9.0,
+          10.0,
+          11.0,
+          12.0,
+          13.0,
+          14.0,
+          15.0,
+          16.0,
+          17.0,
+          18.0,
+          19.0,
+          20.0,
+          21.0,
+          22.0,
+          23.0,
+          24.0,
+          25.0,
+          26.0,
+          27.0,
+          28.0,
+          29.0,
+          30.0,
+          31.0,
+          32.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Scaling",
+        "type": "choice",
+        "options": [
+          "Fit",
+          "Fill",
+          "Stretch",
+          "Integer"
+        ],
+        "default": "Fit",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Pixel Aspect",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Smoothing",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Forward",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Back",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Turn Left",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Turn Right",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Strafe Left",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Strafe Right",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Fire",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Use",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Sprint",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Menu",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Confirm",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Automap",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Aspect",
+        "type": "choice",
+        "options": [
+          "Auto",
+          "4:3",
+          "16:10",
+          "16:9",
+          "21:9"
+        ],
+        "default": "Auto",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0
+        ],
+        "default_value": 0.0
+      }
+    ]
+  }
+}

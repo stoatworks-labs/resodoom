@@ -60,6 +60,7 @@
 	parse with `malloc` and `free` still rewritten out from under it.
 */
 #include "EngineThread.h"
+#include "FrameSlots.h"
 
 /*
 	Doom's own geometry and rate. These used to live in a bespoke header shared
@@ -301,16 +302,13 @@ typedef struct Engine
 	atomic_uint     tic;
 	atomic_uint     parks;       /* budget-exhaustion episodes, not wakeups  */
 
-	/* Triple buffer. The engine writes `write`, publishes it into `ready`,
-	   and the consumer swaps `ready` out for its own spare. Lock-free by
-	   construction: the consumer must never block, because it is Resolume's
-	   render thread and a stall there is a dropped show. */
+	/* Triple buffer: which slot is whose is FrameSlots.h's business. Lock-free
+	   by construction: the consumer must never block, because it is
+	   Resolume's render thread and a stall there is a dropped show. */
 	uint8_t         slots[ 3 ][ RESODOOM_BYTES ];
 	uint32_t        slotSeq[ 3 ];
 	uint32_t        slotTic[ 3 ];
-	atomic_int      readySlot;   /* -1 when nothing new                      */
-	int             writeSlot;
-	int             spareSlot;
+	rd_slots        handoff;
 
 	rd_mutex        gate;
 	rd_cond         gateCv;
@@ -476,7 +474,8 @@ void DG_DrawFrame( void )
 		longjmp( g.escape, 2 );
 
 	/* --- convert and publish ------------------------------------- */
-	uint8_t* dst = g.slots[ g.writeSlot ];
+	const int slot = rd_slots_writing( &g.handoff );
+	uint8_t*  dst  = g.slots[ slot ];
 
 	/*
 		Three things happen in this copy, and all three are the kind of mistake
@@ -507,14 +506,13 @@ void DG_DrawFrame( void )
 	uint32_t drawnAt =
 		(uint32_t)( ( (uint64_t)atomic_load( &g.clockMs ) * RESODOOM_TICRATE ) / 1000u );
 	uint32_t seq     = atomic_fetch_add( &g.seq, 1 ) + 1;
-	g.slotSeq[ g.writeSlot ] = seq;
-	g.slotTic[ g.writeSlot ] = drawnAt;
+	g.slotSeq[ slot ] = seq;
+	g.slotTic[ slot ] = drawnAt;
 	atomic_store( &g.tic, drawnAt );
 	atomic_store( &g.state, STAGEHAND_RUNNING );
 
-	/* Hand this slot to the consumer and take whichever one it left behind. */
-	int previous = atomic_exchange( &g.readySlot, g.writeSlot );
-	g.writeSlot  = ( previous >= 0 ) ? previous : g.spareSlot;
+	/* Hand this slot to the consumer and take the one nobody is using. */
+	rd_slots_publish( &g.handoff );
 
 	/* No gate here. Publishing is not where the engine should wait -- see
 	   DG_SleepMs, which is where Doom itself chooses to idle. */
@@ -592,7 +590,16 @@ static void build_argv( const StagehandOption* options, int count )
 	}
 	if( heapMiB > 0 )
 		argv_push_int( "-mb", heapMiB );
-	if( skill >= 1 && skill <= 5 )
+	/*
+		-skill only alongside a -warp. Doom reads -skill on its own as "start
+		a game now": it sets autostart, so Skill with Episode and Map on
+		Title / Demos booted straight into E1M1 or MAP01 and the attract
+		demos never ran. Skill is the difficulty of the level Episode and Map
+		pick, and with none picked there is nothing for it to do. New Game
+		from Doom's own menu never reads it either way: that uses the skill
+		chosen in the menu.
+	*/
+	if( map > 0 && skill >= 1 && skill <= 5 )
 		argv_push_int( "-skill", skill );
 	if( episode > 0 && map > 0 )
 	{
@@ -718,12 +725,10 @@ static int api_open( const StagehandOption* options, int count )
 	atomic_store( &g.seq, 0 );
 	atomic_store( &g.tic, 0 );
 	atomic_store( &g.parks, 0 );
-	atomic_store( &g.readySlot, -1 );
+	rd_slots_reset( &g.handoff );
 	atomic_store( &g.inHead, 0 );
 	atomic_store( &g.inTail, 0 );
 	memset( g.held, 0, sizeof( g.held ) );
-	g.writeSlot = 0;
-	g.spareSlot = 1;
 	atomic_store( &g.clockMs, 0 );
 	set_status( "starting" );
 
@@ -843,16 +848,16 @@ static int api_frame( void* dst, size_t dstBytes, uint32_t lastSeq, uint32_t* ou
 	if( !dst || dstBytes < RESODOOM_BYTES )
 		return 0;
 
-	int ready = atomic_exchange( &g.readySlot, -1 );
+	const int ready = rd_slots_take( &g.handoff );
 	if( ready < 0 )
 		return 0;
 
-	/* Take the slot; the engine gets our spare in exchange next time it
-	   publishes, which is what keeps this copy free of any lock. */
+	/* The slot is the consumer's until its next take, so this copy needs no
+	   lock -- see FrameSlots.h for why that has to be exactly true. */
 	memcpy( dst, g.slots[ ready ], RESODOOM_BYTES );
 	const uint32_t seq = g.slotSeq[ ready ];
 	const uint32_t tic = g.slotTic[ ready ];
-	g.spareSlot        = ready;
+	rd_slots_done( &g.handoff, ready );
 
 	if( outSeq )
 		*outSeq = seq;
