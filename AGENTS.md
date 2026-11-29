@@ -582,7 +582,7 @@ menu and recall exactly. `tools/verify.sh` passes on Freedoom 1, with Freedoom 2
 as `RESODOOM_TEST_IWAD2`, and its new GL-state, re-send, Skill, Doom II warp
 and frame-handoff checks fail against 0.2.3's code.
 
-**On Windows, 0.2.4:** WINDOWS_PENDING
+**On Windows, 0.2.4:** In Resolume Arena 7.27.1 on software rendering, 0.2.4 passes the fleet's Arena gate: it loads with all 29 controls as they should be, draws the game from a Freedoom WAD loaded into it, stays up, and all 5 presets are listed and recall exactly. The gate's control sweep needs a mod in Mod WAD, so the controls weren't swept there.
 
 Still unconfirmed: whether a hardware controller MIDI-maps onto the twelve
 controls usefully, and whether a real commercial IWAD behaves like Freedoom

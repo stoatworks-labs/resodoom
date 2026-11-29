@@ -26,7 +26,7 @@ from a layer nobody is holding a controller for.
 > What nobody has tried yet is a hardware controller mapped onto the controls. **Windows builds
 > ship from v0.2.2.** They pass the same checks and run in Arena, but so far only in a Windows
 > virtual machine with software OpenGL and no graphics card; nobody has run one on a Windows PC
-> with a proper GPU yet. WINDOWS_PENDING The **Linux branch has never been built**.
+> with a proper GPU yet. In Resolume Arena 7.27.1 on software rendering, 0.2.4 passes the fleet's Arena gate: it loads with all 29 controls as they should be, draws the game from a Freedoom WAD loaded into it, stays up, and all 5 presets are listed and recall exactly. The gate's control sweep needs a mod in Mod WAD, so the controls weren't swept there. The **Linux branch has never been built**.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
 

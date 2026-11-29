@@ -12,7 +12,7 @@
 > is still untried. **Windows builds ship from v0.2.2.** The Windows build
 > passes the same headless checks and the fleet's Arena check, but only in a
 > Windows VM with software OpenGL (Mesa llvmpipe) and no GPU; nobody has run it
-> on a Windows PC with a proper graphics card yet. WINDOWS_PENDING The Linux
+> on a Windows PC with a proper graphics card yet. In Resolume Arena 7.27.1 on software rendering, 0.2.4 passes the fleet's Arena gate: it loads with all 29 controls as they should be, draws the game from a Freedoom WAD loaded into it, stays up, and all 5 presets are listed and recall exactly. The gate's control sweep needs a mod in Mod WAD, so the controls weren't swept there. The Linux
 > branch has never been built.
 
 **Doom as a live Resolume source.**
